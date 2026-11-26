@@ -138,6 +138,32 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun startPgKbzPay(
+        orderId: String,
+        amount: String,
+        notifyBase: String,
+        result: MethodChannel.Result,
+    ) {
+        pgScope.launch {
+            try {
+                val prepayId = withContext(Dispatchers.IO) {
+                    PgKbzPay.precreate(orderId, amount, notifyBase)
+                }
+                val (orderInfo, sign) = PgKbzPay.launchArguments(prepayId)
+                activeKbzPayOrderId = orderId
+                KBZPay.startPay(this@MainActivity, orderInfo, sign, "SHA256")
+                result.success(null)
+            } catch (error: Exception) {
+                activeKbzPayOrderId = null
+                result.error(
+                    "KBZPAY_PRECREATE_FAILED",
+                    error.message ?: "Could not open the KBZPay wallet.",
+                    null,
+                )
+            }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun isKbzPayUatAvailable(): Boolean {
         return try {
@@ -156,6 +182,23 @@ class MainActivity : FlutterActivity() {
             "com.hexcy/kbzpay",
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
+                if (call.method == "startPgKbzPay") {
+                    // KBZPay selected on the PG web checkout (same flow as PGInAppSDK).
+                    val orderId = call.argument<String>("merchantOrderId")
+                    val amount = call.argument<String>("amount")
+                    val notifyBase = call.argument<String>("notifyBaseUrl")
+                    if (orderId == null || !Regex("^[A-Za-z0-9_-]{1,64}$").matches(orderId) ||
+                        amount == null || !Regex("^[0-9]{1,12}$").matches(amount) ||
+                        notifyBase != PgKbzPay.UAT_GATEWAY_ORIGIN
+                    ) {
+                        result.error("INVALID_PAYMENT", "Missing KBZPay payment data.", null)
+                    } else if (!isKbzPayUatAvailable()) {
+                        result.error("KBZPAY_UNAVAILABLE", "Install or update the KBZPay UAT wallet.", null)
+                    } else {
+                        startPgKbzPay(orderId, amount, notifyBase, result)
+                    }
+                    return@setMethodCallHandler
+                }
                 if (call.method == "startPgSdkPayment") {
                     val orderId = call.argument<String>("merchantOrderId")
                     val amount = call.argument<Number>("amount")?.toDouble()

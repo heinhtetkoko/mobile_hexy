@@ -40,12 +40,19 @@ class _PaymentCheckoutPageState extends State<PaymentCheckoutPage>
           defaultTargetPlatform == TargetPlatform.android) &&
       widget.session.kbzPayArguments != null;
 
-  /// iOS: the PG web checkout does not open KBZPay itself, so (like
-  /// PGInAppSDK) we catch its KBZPay submit and launch the wallet natively.
+  /// The backend's hosted KBZ PG checkout (e.g. payment_method "bank"),
+  /// whose method list includes KBZPay.
+  bool get _isKbzPgCheckout =>
+      widget.session.url != null &&
+      PaymentCheckoutSession.isKbzPayUatOrigin(widget.session.url!);
+
+  /// The PG web checkout does not open KBZPay itself (PGInAppSDK does that
+  /// natively), so we catch its KBZPay submit and launch the wallet natively.
   bool get _usesPgKbzBridge =>
       !kIsWeb &&
-      defaultTargetPlatform == TargetPlatform.iOS &&
-      _isKbzPay &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android) &&
+      (_isKbzPay || _isKbzPgCheckout) &&
       !_usesNativeKbzPay;
 
   /// Android: KBZPay without native data goes through PGInAppSDK
@@ -109,6 +116,20 @@ class _PaymentCheckoutPageState extends State<PaymentCheckoutPage>
     return id == null || id.isEmpty ? null : id;
   }
 
+  /// The merchant order ID the PG transaction was created with. For the
+  /// hosted checkout this is the backend `reference` (e.g. "KBZ-…"); the PG
+  /// does not know the numeric transaction_id.
+  String? get _pgBridgeOrderId {
+    final reference = widget.session.orderDetails['reference']
+        ?.toString()
+        .trim();
+    if (reference != null &&
+        RegExp(r'^[A-Za-z0-9_-]{1,64}$').hasMatch(reference)) {
+      return reference;
+    }
+    return _pgMerchantOrderId;
+  }
+
   static const _pgSubmitHookJs = '''
 (function() {
   function hook() {
@@ -131,7 +152,7 @@ class _PaymentCheckoutPageState extends State<PaymentCheckoutPage>
       return;
     }
     if (methodName.trim().toLowerCase() != 'kbzpay') return;
-    final orderId = _pgMerchantOrderId;
+    final orderId = _pgBridgeOrderId;
     final amount = num.tryParse(
       widget.session.orderDetails['amount']?.toString() ?? '',
     );
@@ -327,15 +348,16 @@ class _PaymentCheckoutPageState extends State<PaymentCheckoutPage>
           _startPaymentVerification();
         }
       });
-    } else if (_usesPgSdk) {
+    } else if (_usesPgSdk || _usesPgKbzBridge) {
+      // Android KBZPay tries PGInAppSDK first and may fall back to the web
+      // checkout bridge, so handle both results.
       _kbzPayChannel.setMethodCallHandler((call) async {
-        if (call.method == 'pgPaymentResult') _onPgSdkResult(call.arguments);
-      });
-    } else if (_usesPgKbzBridge) {
-      _kbzPayChannel.setMethodCallHandler((call) async {
-        if (call.method == 'paymentReturned' &&
+        if (call.method == 'pgPaymentResult' && _usesPgSdk) {
+          _onPgSdkResult(call.arguments);
+        } else if (call.method == 'paymentReturned' &&
+            _usesPgKbzBridge &&
             _waitingForWallet &&
-            call.arguments == _pgMerchantOrderId) {
+            call.arguments == _pgBridgeOrderId) {
           _startPaymentVerification();
         }
       });
@@ -454,8 +476,7 @@ class _PaymentCheckoutPageState extends State<PaymentCheckoutPage>
           }
           final uri = Uri.tryParse(request.url);
           final source = Uri.tryParse(_currentPageUrl ?? '');
-          if (_isKbzPay &&
-              request.isMainFrame &&
+          if (request.isMainFrame &&
               uri?.scheme == 'kbzpay' &&
               source != null &&
               PaymentCheckoutSession.isKbzPayUatOrigin(source) &&
