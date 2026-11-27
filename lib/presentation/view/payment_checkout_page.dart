@@ -130,6 +130,48 @@ class _PaymentCheckoutPageState extends State<PaymentCheckoutPage>
     return _pgMerchantOrderId;
   }
 
+  /// Reads the status from a plain JSON result page (e.g. the MMQR return
+  /// page `{"status": "Success", "rawQuery": {...}}`). Returns '' otherwise.
+  static const _jsonResultStatusJs = '''
+(function() {
+  try {
+    var pre = document.querySelector('pre');
+    var text = (pre ? pre.textContent : (document.body ? document.body.innerText : '')) || '';
+    text = text.trim();
+    if (text.charAt(0) !== '{' || text.length > 20000) return '';
+    var data = JSON.parse(text);
+    var raw = data.rawQuery || {};
+    return String(data.status || raw.Status || '');
+  } catch (e) { return ''; }
+})()
+''';
+
+  Future<void> _checkJsonResultPage(
+    WebViewController controller,
+    int attempt,
+  ) async {
+    Object? result;
+    try {
+      result = await controller.runJavaScriptReturningResult(
+        _jsonResultStatusJs,
+      );
+    } catch (_) {
+      return;
+    }
+    // Android returns the string JSON-encoded ("\"Success\""), iOS returns it raw.
+    final status = result.toString().replaceAll('"', '').trim().toLowerCase();
+    if (status != 'success' ||
+        !mounted ||
+        attempt != _attempt ||
+        _completed) {
+      return;
+    }
+    _completed = true;
+    _attempt++;
+    // The server still decides: this only starts "Checking payment status…".
+    unawaited(_finishCompletion(PaymentCompletionStatus.success));
+  }
+
   static const _pgSubmitHookJs = '''
 (function() {
   function hook() {
@@ -432,6 +474,9 @@ class _PaymentCheckoutPageState extends State<PaymentCheckoutPage>
           }
         },
         onPageFinished: (url) {
+          if (mounted && attempt == _attempt && !_completed) {
+            unawaited(_checkJsonResultPage(controller, attempt));
+          }
           final page = Uri.tryParse(url);
           if (_usesPgKbzBridge &&
               mounted &&
