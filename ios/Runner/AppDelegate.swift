@@ -31,8 +31,7 @@ import UIKit
           result(FlutterError(code: "KBZPAY_UNAVAILABLE", message: "Install the KBZPay app on your iPhone.", details: nil))
           return
         }
-        PaymentViewController().startPay(
-          withOrderInfo: orderInfo, signType: "SHA256", sign: sign, appScheme: Self.kbzPayScheme)
+        Self.openKBZPay(orderInfo: orderInfo, sign: sign)
         result(nil)
       case "startPgKbzPay":
         // KBZPay selected on the PG web checkout (same flow as PGInAppSDK).
@@ -55,9 +54,7 @@ import UIKit
             switch outcome {
             case .success(let prepayId):
               let launch = PGKBZPay.launchArguments(prepayId: prepayId)
-              PaymentViewController().startPay(
-                withOrderInfo: launch.orderInfo, signType: "SHA256", sign: launch.sign,
-                appScheme: Self.kbzPayScheme)
+              Self.openKBZPay(orderInfo: launch.orderInfo, sign: launch.sign)
               result(nil)
             case .failure(let message):
               result(FlutterError(code: "KBZPAY_PRECREATE_FAILED", message: message, details: nil))
@@ -70,13 +67,51 @@ import UIKit
     }
   }
 
+  /// The production wallet registers `kbzpay://`; the UAT wallet
+  /// (com.chinasoft.uat.KBZPayCustomer) registers `kbzpayuat://` only.
+  private static let productionWalletScheme = "kbzpay"
+  private static let uatWalletScheme = "kbzpayuat"
+
+  private static func canOpenScheme(_ scheme: String) -> Bool {
+    guard let url = URL(string: "\(scheme)://") else { return false }
+    return UIApplication.shared.canOpenURL(url)
+  }
+
   private static var canOpenKBZPay: Bool {
     #if targetEnvironment(simulator)
     return false
     #else
-    guard let url = URL(string: "kbzpay://") else { return false }
-    return UIApplication.shared.canOpenURL(url)
+    return canOpenScheme(productionWalletScheme) || canOpenScheme(uatWalletScheme)
     #endif
+  }
+
+  /// KBZPayAPPPay always opens `kbzpay://`, so for the UAT wallet build the
+  /// same launch URL the SDK builds, with the `kbzpayuat://` scheme.
+  private static func openKBZPay(orderInfo: String, sign: String) {
+    if canOpenScheme(productionWalletScheme) {
+      PaymentViewController().startPay(
+        withOrderInfo: orderInfo, signType: "SHA256", sign: sign, appScheme: kbzPayScheme)
+      return
+    }
+    let info = Bundle.main.infoDictionary ?? [:]
+    // Keep RFC 3986 unreserved characters ("." in the back scheme, versions).
+    let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+    func enc(_ value: String) -> String {
+      value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+    }
+    let params = [
+      ("sign_type", "SHA256"),
+      ("sign", sign),
+      ("tradeType", "APP"),
+      ("bundleId", Bundle.main.bundleIdentifier ?? ""),
+      ("appVersion", info["CFBundleShortVersionString"] as? String ?? ""),
+      ("appName", info["CFBundleDisplayName"] as? String ?? ""),
+      ("phoneVersion", UIDevice.current.systemVersion),
+      ("phoneModel", UIDevice.current.model),
+      ("backUrlSchemes", kbzPayScheme),
+    ].map { "\($0.0)=\(enc($0.1))" }.joined(separator: "&")
+    guard let url = URL(string: "\(uatWalletScheme)://?\(orderInfo)&\(params)") else { return }
+    UIApplication.shared.open(url)
   }
 
   @discardableResult

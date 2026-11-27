@@ -48,6 +48,7 @@
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>kbzpay</string>
+		<string>kbzpayuat</string>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
