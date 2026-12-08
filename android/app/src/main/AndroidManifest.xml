@@ -27,6 +27,20 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Payment return link: hexcy://payment/return brings the app back
+                 to the open checkout page, which then checks the payment
+                 status (PaymentCheckoutPage.didChangeAppLifecycleState). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="hexcy" android:host="payment"/>
+            </intent-filter>
+            <!-- Keep Flutter from pushing the link path (/return) as a route:
+                 bringing the app to the front is all the link needs to do. -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false"/>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->

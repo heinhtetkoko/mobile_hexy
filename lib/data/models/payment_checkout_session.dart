@@ -11,6 +11,16 @@ class PaymentCheckoutSession {
   final String title;
   final Map<String, dynamic> orderDetails;
 
+  /// The link that brings the app back after paying in KBZPay or a browser.
+  /// The backend must send the payer here once the payment ends; the app's
+  /// AndroidManifest.xml registers it.
+  static final returnUrl = Uri.parse('hexcy://payment/return');
+
+  static bool isReturnUrl(Uri uri) =>
+      uri.scheme.toLowerCase() == returnUrl.scheme &&
+      uri.host.toLowerCase() == returnUrl.host &&
+      uri.path == returnUrl.path;
+
   bool isCompletionUrl(String value) {
     final candidate = Uri.tryParse(value);
     return candidate != null &&
