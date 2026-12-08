@@ -1,75 +1,118 @@
-import 'package:get/get.dart';
-import 'package:mobile_hexy/app.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:mobile_hexy/data/models/payment_checkout_session.dart';
+import 'package:get/get.dart';
+import 'package:mobile_hexy/app.dart';
 import 'package:mobile_hexy/data/datasources/checkout_remote_data_source.dart';
-import 'package:webview_flutter/webview_flutter.dart';
+import 'package:mobile_hexy/data/models/payment_checkout_session.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class PaymentCheckoutPage extends StatefulWidget {
   const PaymentCheckoutPage({
     super.key,
     required this.session,
-    this.controllerFactory,
+    this.openBrowser,
   });
+
   final PaymentCheckoutSession session;
   @visibleForTesting
-  final Future<WebViewController> Function()? controllerFactory;
+  final Future<bool> Function(Uri)? openBrowser;
 
   @override
   State<PaymentCheckoutPage> createState() => _PaymentCheckoutPageState();
 }
 
-class _PaymentCheckoutPageState extends State<PaymentCheckoutPage> {
-  WebViewController? _controller;
-  int _progress = 0;
-  String? _error;
-  String? _currentPageUrl;
-  int _attempt = 0;
-  bool _completed = false;
+class _PaymentCheckoutPageState extends State<PaymentCheckoutPage>
+    with WidgetsBindingObserver {
+  static const _verificationWindow = Duration(seconds: 30);
+  bool _openingBrowser = false;
+  bool _browserOpened = false;
+  bool _leftForBrowser = false;
   bool _checkingPayment = false;
+  String? _message;
   Timer? _paymentStatusTimer;
-  String? _paymentMessage;
 
-  bool _handleCompletion(String url) {
-    final status = widget.session.completionStatus(url);
-    if (!mounted || _completed || status == null) {
-      return false;
-    }
-    _completed = true;
-    _attempt++;
-    // The redirect signals that it is time to verify the payment.
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _finishCompletion(status);
+      if (mounted) unawaited(_openCheckout());
     });
-    WidgetsBinding.instance.scheduleFrame();
-    return true;
   }
 
-  Future<void> _finishCompletion(PaymentCompletionStatus status) async {
+  @override
+  void dispose() {
+    _paymentStatusTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _openCheckout() async {
+    if (_openingBrowser || _browserOpened || _checkingPayment) return;
+    setState(() {
+      _openingBrowser = true;
+      _message = null;
+      _leftForBrowser = false;
+    });
+    var opened = false;
+    try {
+      final url = widget.session.url;
+      opened =
+          await (widget.openBrowser?.call(url) ??
+              launchUrl(url, mode: LaunchMode.externalApplication));
+    } catch (error) {
+      debugPrint('External checkout launch failed: ${error.runtimeType}');
+    }
     if (!mounted) return;
-    if (status == PaymentCompletionStatus.success) {
-      setState(() => _checkingPayment = true);
-      await _checkPaymentStatus();
+    setState(() {
+      _openingBrowser = false;
+      _browserOpened = opened;
+      _message = opened
+          ? 'Complete payment in your browser, then return to the app.'
+          : 'Could not open checkout in the browser.';
+    });
+    if (opened &&
+        _leftForBrowser &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      _verifyPayment();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_openingBrowser && !_browserOpened) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _leftForBrowser = true;
+    } else if (state == AppLifecycleState.resumed &&
+        _leftForBrowser &&
+        _browserOpened) {
+      _verifyPayment();
+    }
+  }
+
+  void _verifyPayment() {
+    if (_checkingPayment) return;
+    _leftForBrowser = false;
+    setState(() => _checkingPayment = true);
+    unawaited(_checkPaymentStatus(DateTime.now().add(_verificationWindow)));
+  }
+
+  Future<void> _checkPaymentStatus(DateTime deadline) async {
+    final remaining = deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      setState(() {
+        _checkingPayment = false;
+        _message = 'Payment is still unconfirmed. You can check again.';
+      });
       return;
     }
-    try {
-      await _controller?.clearCache();
-    } catch (error) {
-      debugPrint('Payment WebView cache clearing failed: ${error.runtimeType}');
-    }
-    if (!mounted) return;
-    Get.offNamed<dynamic>(
-      AppRoutes.checkout,
-      arguments: widget.session.orderDetails,
-    );
-  }
 
-  Future<void> _checkPaymentStatus() async {
     try {
       final payment = await Get.find<CheckoutRemoteDataSource>()
-          .fetchPaymentStatus(widget.session.orderDetails);
+          .fetchPaymentStatus(widget.session.orderDetails)
+          .timeout(remaining);
       if (!mounted) return;
       final status = payment['status']?.toString().trim().toLowerCase();
       if (const {'paid', 'success', 'succeeded', 'done'}.contains(status)) {
@@ -82,12 +125,13 @@ class _PaymentCheckoutPageState extends State<PaymentCheckoutPage> {
       final terminalMessage = switch (status) {
         'failed' || 'error' => 'The payment failed.',
         'cancelled' || 'canceled' => 'The payment was cancelled.',
+        'expired' => 'The payment session expired.',
         _ => null,
       };
       if (terminalMessage != null) {
         setState(() {
           _checkingPayment = false;
-          _paymentMessage = terminalMessage;
+          _message = terminalMessage;
         });
         return;
       }
@@ -95,171 +139,49 @@ class _PaymentCheckoutPageState extends State<PaymentCheckoutPage> {
       debugPrint('Payment status check failed: ${error.runtimeType}');
     }
 
-    // Wait for this request to finish before scheduling the next one.
-    if (mounted) {
-      _paymentStatusTimer = Timer(
-        const Duration(seconds: 1),
-        _checkPaymentStatus,
-      );
-    }
-  }
-
-  @override
-  void dispose() {
-    _paymentStatusTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    // Render the new route before initializing the native platform view.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _openCheckout();
-    });
-  }
-
-  Future<void> _openCheckout() async {
-    final attempt = ++_attempt;
-    setState(() {
-      _error = null;
-      _progress = 0;
-      _controller = null;
-    });
-    try {
-      await _configureCheckout(attempt).timeout(const Duration(seconds: 20));
-    } catch (error) {
-      // Do not log the checkout token or any card details.
-      debugPrint('Payment WebView initialization failed: ${error.runtimeType}');
-      if (mounted && attempt == _attempt) {
-        _attempt++; // Ignore late callbacks from a timed-out initialization.
-        setState(
-          () => _error = error is TimeoutException
-              ? 'The payment page took too long to open. Please try again.'
-              : 'Unable to open the payment page. Please restart the app and try again.',
-        );
-      }
-    }
-  }
-
-  Future<void> _configureCheckout(int attempt) async {
-    final controller =
-        await (widget.controllerFactory?.call() ??
-            Future.value(WebViewController()));
-    if (!mounted || attempt != _attempt) return;
-    await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await controller.setBackgroundColor(Colors.white);
-    await controller.setNavigationDelegate(
-      NavigationDelegate(
-        onProgress: (value) {
-          if (mounted && attempt == _attempt) setState(() => _progress = value);
-        },
-        onPageStarted: (url) {
-          if (_handleCompletion(url)) return;
-          _currentPageUrl = url;
-          if (mounted && attempt == _attempt) {
-            setState(() {
-              _error = null;
-              _progress = 0;
-            });
-          }
-        },
-        onWebResourceError: (error) {
-          if (mounted && attempt == _attempt && error.isForMainFrame == true) {
-            setState(
-              () =>
-                  _error = 'Unable to load the payment page. Please try again.',
-            );
-          }
-        },
-        onHttpError: (error) {
-          if (mounted &&
-              attempt == _attempt &&
-              error.request?.uri.toString() == _currentPageUrl &&
-              (error.response?.statusCode ?? 0) >= 400) {
-            setState(
-              () =>
-                  _error = 'The payment page is unavailable. Please try again.',
-            );
-          }
-        },
-        onUrlChange: (change) {
-          if (change.url != null) _handleCompletion(change.url!);
-        },
-        onNavigationRequest: (request) {
-          if (request.isMainFrame && _handleCompletion(request.url)) {
-            return NavigationDecision.prevent;
-          }
-          final uri = Uri.tryParse(request.url);
-          return uri != null && uri.scheme == 'https'
-              ? NavigationDecision.navigate
-              : NavigationDecision.prevent;
-        },
-      ),
+    if (!mounted) return;
+    _paymentStatusTimer = Timer(
+      const Duration(seconds: 1),
+      () => _checkPaymentStatus(deadline),
     );
-    if (!mounted || attempt != _attempt) return;
-    setState(() {
-      _controller = controller;
-      _error = null;
-      _progress = 0;
-    });
-    // Merchant API credentials are deliberately not attached to bank requests.
-    await controller.loadRequest(widget.session.url);
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.session.title)),
-    body: SafeArea(
-      child: _checkingPayment || _paymentMessage != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_checkingPayment) ...[
-                      const CircularProgressIndicator(),
-                      const SizedBox(height: 16),
-                      const Text('Checking payment status…'),
-                    ] else ...[
-                      Text(_paymentMessage!, textAlign: TextAlign.center),
-                    ],
-                  ],
-                ),
-              ),
-            )
-          : _error != null
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_error!, textAlign: TextAlign.center),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
-                      onPressed: _openCheckout,
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Try again'),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          : Column(
+  Widget build(BuildContext context) {
+    final busy = _openingBrowser || _checkingPayment;
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.session.title)),
+      body: SafeArea(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                if (_progress < 100)
-                  LinearProgressIndicator(
-                    value: _progress == 0 ? null : _progress / 100,
-                  ),
-                Expanded(
-                  child: _controller == null
-                      ? const SizedBox.shrink()
-                      : WebViewWidget(controller: _controller!),
+                if (busy) ...[
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                ],
+                Text(
+                  _checkingPayment
+                      ? 'Checking payment status…'
+                      : _message ?? 'Opening checkout in your browser…',
+                  textAlign: TextAlign.center,
                 ),
+                if (!busy && _message != null) ...[
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: _browserOpened ? _verifyPayment : _openCheckout,
+                    child: Text(
+                      _browserOpened ? 'Check payment status' : 'Open browser',
+                    ),
+                  ),
+                ],
               ],
             ),
-    ),
-  );
+          ),
+        ),
+      ),
+    );
+  }
 }
