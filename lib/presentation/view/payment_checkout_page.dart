@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:mobile_hexy/app.dart';
@@ -205,7 +207,9 @@ class _PaymentCheckoutPageState extends State<PaymentCheckoutPage>
           await (widget.openApp?.call(link.app) ??
               launchUrl(
                 link.app,
-                mode: LaunchMode.externalNonBrowserApplication,
+                mode: defaultTargetPlatform == TargetPlatform.iOS
+                    ? LaunchMode.externalApplication
+                    : LaunchMode.externalNonBrowserApplication,
               ));
     } catch (error) {
       debugPrint('KBZPay launch failed: ${error.runtimeType}');

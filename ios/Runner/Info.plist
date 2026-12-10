@@ -32,9 +32,22 @@
 				<string>com.googleusercontent.apps.976257170411-b88g3kgv47qltau9r79as3oovocph0b5</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).payment</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>hexcy</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<!-- Payment return reactivates checkout without pushing a Flutter route. -->
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
 	<key>GIDClientID</key>
 	<string>976257170411-b88g3kgv47qltau9r79as3oovocph0b5.apps.googleusercontent.com</string>
 	<key>LSRequiresIPhoneOS</key>
