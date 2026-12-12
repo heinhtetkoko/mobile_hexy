@@ -135,7 +135,7 @@ class CartViewModel extends BaseViewModel {
     }
   }
 
-  void _apply(Map<String, dynamic> data) {
+  void _apply(Map<String, dynamic> data, {bool updateBadge = true}) {
     final itemsSource =
         data['order_items'] ??
         data['items'] ??
@@ -176,10 +176,12 @@ class CartViewModel extends BaseViewModel {
           ? rawFreeProducts.whereType<Map>().map(_parseFreeProduct)
           : const <CartItem>[],
     );
-    _remoteDataSource.badgeCount.value = items.fold<int>(
-      0,
-      (total, item) => total + item.quantity,
-    );
+    if (updateBadge) {
+      _remoteDataSource.badgeCount.value = items.fold<int>(
+        0,
+        (total, item) => total + item.quantity,
+      );
+    }
     final totalsSource =
         data['order_summary'] ?? data['totals'] ?? data['summary'] ?? data;
     final totals = _normalizeSummary(totalsSource);
@@ -228,7 +230,10 @@ class CartViewModel extends BaseViewModel {
   }
 
   /// Keeps checkout items and totals in sync with the checkout detail API.
-  void applyCheckoutPayload(Map<String, dynamic> data) => _apply(data);
+  void applyCheckoutPayload(
+    Map<String, dynamic> data, {
+    bool updateCartBadge = true,
+  }) => _apply(data, updateBadge: updateCartBadge);
 
   CartItem _parseItem(Map<dynamic, dynamic> json) {
     final product = json['product'];

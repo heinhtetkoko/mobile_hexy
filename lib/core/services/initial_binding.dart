@@ -89,7 +89,7 @@ class InitialBinding extends Bindings {
     Get.lazyPut(() => BannersRemoteDataSource(Get.find()), fenix: true);
     Get.lazyPut(() => BrandsRemoteDataSource(Get.find()), fenix: true);
     Get.lazyPut(() => CategoriesRemoteDataSource(Get.find()), fenix: true);
-    Get.lazyPut(() => CartRemoteDataSource(Get.find()), fenix: true);
+    Get.put(CartRemoteDataSource(Get.find()), permanent: true);
     Get.lazyPut(() => CheckoutRemoteDataSource(Get.find()), fenix: true);
     Get.lazyPut(() => OrdersRemoteDataSource(Get.find()), fenix: true);
     Get.lazyPut(() => NotificationsRemoteDataSource(Get.find()), fenix: true);

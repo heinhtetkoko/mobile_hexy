@@ -69,7 +69,7 @@ void main() {
                       'id': 1,
                       'product_name':
                           'item:${request.queryParameters['order_id']}',
-                      'quantity': 1,
+                      'quantity': 5,
                     },
                   ],
                 },
@@ -85,19 +85,11 @@ void main() {
     Get.put(CheckoutRemoteDataSource(api));
     Get.put(ShippingAddressRemoteDataSource(api));
     final cart = CartViewModel(Get.find());
-    cart.applyCheckoutPayload({
-      'items': [
-        {'id': 9, 'product_name': 'original cart', 'quantity': 1},
-      ],
-    });
+    cart.applyCheckoutPayload({'items': []});
     Get.put(cart);
     await tester.pump();
     // Restore the fixture after the normal cart's initial API load.
-    cart.applyCheckoutPayload({
-      'items': [
-        {'id': 9, 'product_name': 'original cart', 'quantity': 1},
-      ],
-    });
+    cart.applyCheckoutPayload({'items': []});
     Get.put(MyOrdersViewModel(_OrdersApi()));
     await tester.pumpWidget(
       GetMaterialApp(
@@ -126,12 +118,14 @@ void main() {
     await tester.tap(find.text('Proceed to Checkout').first);
     await tester.pumpAndSettle();
     expect(find.text('order:11 item:item:11'), findsOneWidget);
+    expect(Get.find<CartRemoteDataSource>().badgeCount.value, 0);
     Get.back<void>();
     await tester.pumpAndSettle();
     await tester.tap(find.text('Proceed to Checkout').at(1));
     await tester.pumpAndSettle();
     expect(find.text('order:22 item:item:22'), findsOneWidget);
-    expect(cart.items.single.name, 'original cart');
+    expect(Get.find<CartRemoteDataSource>().badgeCount.value, 0);
+    expect(cart.items, isEmpty);
     Get.back<void>();
     await tester.pumpAndSettle();
     for (final index in [2, 3]) {

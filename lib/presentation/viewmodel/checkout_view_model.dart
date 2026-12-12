@@ -126,7 +126,7 @@ class CheckoutViewModel extends BaseViewModel {
     int? fallbackAddressId,
     String? fallbackDeliveryMethodId,
   }) {
-    cart.applyCheckoutPayload(data);
+    cart.applyCheckoutPayload(data, updateCartBadge: orderId == null);
     final addressSource =
         data['selected_shipping_address'] ??
         data['shipping_address'] ??
